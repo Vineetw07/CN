@@ -68,15 +68,15 @@ void manchester(const vector<int>& bits) {
 void diffManchester(const vector<int>& bits) {
     cout << "Differential Manchester:\n";
     int current = 1;
-    cout << "+V | ";
+    vector<int> levels;
     for (int b : bits) {
         if (b == 1) current = -current;
-        cout << (current == 1 ? "--   " : "  -- ");
+        levels.push_back(current);
     }
+    cout << "+V | ";
+    for (int lvl : levels) cout << (lvl == 1 ? "--   " : "  -- ");
     cout << "\n-V | ";
-    for (int b : bits) {
-        cout << (current == 1 ? "  -- " : "--   ");
-    }
+    for (int lvl : levels) cout << (lvl == 1 ? "  -- " : "--   ");
     cout << "\n";
 }
 

@@ -2,50 +2,90 @@ import java.io.*;
 import java.net.*;
 
 public class Receiver {
+    private static final int PORT = 5000;
+    private static final int CHUNK_SIZE = 1024;
+
     public static void main(String[] args) throws Exception {
-        try (DatagramSocket socket = new DatagramSocket(5000)) {
-            byte[] buffer = new byte[60000];
-            System.out.println("Waiting for file...");
+        try (DatagramSocket socket = new DatagramSocket(PORT)) {
+            byte[] buffer = new byte[4096];
             DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-            socket.receive(packet);
-            InetAddress sender = packet.getAddress();
-            int senderPort = packet.getPort();
-            String fileName;
-            long fileSize;
-            try (DataInputStream header = new DataInputStream(
-                    new ByteArrayInputStream(packet.getData(), packet.getOffset(), packet.getLength()))) {
-                fileName = header.readUTF();
-                fileSize = header.readLong();
-            }
-            try (FileOutputStream file = new FileOutputStream("received_" + new File(fileName).getName())) {
-                long received = 0;
-                int expectedSeq = 0;
-                while (received < fileSize) {
-                    packet = new DatagramPacket(buffer, buffer.length);
-                    socket.receive(packet);
-                    int seq;
-                    byte[] content;
-                    try (DataInputStream data = new DataInputStream(
-                            new ByteArrayInputStream(packet.getData(), packet.getOffset(), packet.getLength()))) {
-                        seq = data.readInt();
-                        int len = data.readInt();
-                        content = new byte[len];
-                        data.readFully(content);
+            int lastCompletedSeq = 0;
+
+            System.out.println("Receiver ready on port " + PORT);
+            System.out.println("Waiting for incoming file...");
+
+            while (true) {
+                FileOutputStream fileOut = null;
+                int expectedSeq = 1;
+                String outFileName = "";
+
+                try {
+                    while (true) {
+                        packet.setLength(buffer.length);
+                        socket.receive(packet);
+
+                        String fileName;
+                        int seq;
+                        boolean isLast;
+                        byte[] content;
+
+                        try (DataInputStream in = new DataInputStream(
+                                new ByteArrayInputStream(packet.getData(), packet.getOffset(), packet.getLength()))) {
+                            fileName = in.readUTF();
+                            seq = in.readInt();
+                            isLast = in.readBoolean();
+                            int len = in.readInt();
+                            if (len < 0 || len > CHUNK_SIZE) {
+                                continue;
+                            }
+                            content = new byte[len];
+                            in.readFully(content);
+                        }
+
+                        if (seq == expectedSeq) {
+                            if (seq == 1) {
+                                String safeName = new File(fileName).getName();
+                                outFileName = "received_" + safeName;
+                                fileOut = new FileOutputStream(outFileName);
+                                System.out.println("\nReceiving: " + safeName + " -> Saving as: " + outFileName);
+                            }
+
+                            if (content.length > 0 && fileOut != null) {
+                                fileOut.write(content);
+                            }
+                            System.out.println("Received packet " + seq + " (" + content.length + " bytes)");
+                            sendAck(socket, packet.getAddress(), packet.getPort(), seq);
+                            expectedSeq++;
+
+                            if (isLast) {
+                                if (fileOut != null) {
+                                    fileOut.close();
+                                    fileOut = null;
+                                }
+                                lastCompletedSeq = seq;
+                                System.out.println("File transfer completed: " + outFileName);
+                                System.out.println("\nWaiting for next file...");
+                                break;
+                            }
+                        } else if (seq < expectedSeq || (expectedSeq == 1 && isLast && seq == lastCompletedSeq)) {
+                            sendAck(socket, packet.getAddress(), packet.getPort(), seq);
+                        }
                     }
-                    if (seq == expectedSeq) {
-                        file.write(content);
-                        received += content.length;
-                        expectedSeq++;
+                } finally {
+                    if (fileOut != null) {
+                        fileOut.close();
                     }
-                    ByteArrayOutputStream ackBytes = new ByteArrayOutputStream();
-                    try (DataOutputStream ack = new DataOutputStream(ackBytes)) {
-                        ack.writeInt(expectedSeq - 1);
-                    }
-                    byte[] ackData = ackBytes.toByteArray();
-                    socket.send(new DatagramPacket(ackData, ackData.length, sender, senderPort));
                 }
             }
-            System.out.println("File received successfully.");
         }
+    }
+
+    private static void sendAck(DatagramSocket socket, InetAddress address, int port, int seq) throws IOException {
+        ByteArrayOutputStream ackBytes = new ByteArrayOutputStream(4);
+        try (DataOutputStream ackOut = new DataOutputStream(ackBytes)) {
+            ackOut.writeInt(seq);
+        }
+        byte[] ackData = ackBytes.toByteArray();
+        socket.send(new DatagramPacket(ackData, ackData.length, address, port));
     }
 }

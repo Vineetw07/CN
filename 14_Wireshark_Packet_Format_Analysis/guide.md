@@ -28,7 +28,7 @@ java UDPSender
 | :--- | :--- | :---: | :--- |
 | **JDK 8+** | Runs TCP & UDP test programs | — | — |
 | `TCPServer` / `TCPClient` | Generates TCP handshake, `PSH/ACK`, `FIN` | `5000` | `tcp.port == 5000` |
-| `UDPReceiver` / `UDPSender` | Generates 8-byte UDP datagrams | `5001` | `udp.port == 5001` |
+| `UDPReceiver` / `UDPSender` | Sends UDP datagrams (`8`-byte UDP header) | `5001` | `udp.port == 5001` |
 | **Wireshark + Npcap** | Captures frames on Loopback / Wi-Fi / Ethernet | — | See [tshark_filters.txt](tshark_filters.txt) |
 
 ---

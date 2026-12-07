@@ -1,32 +1,56 @@
-import java.io.*;
-import java.net.*;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.Scanner;
 
 public class ChatClient {
+    private static final int PORT = 5000;
+
     public static void main(String[] args) throws IOException {
-        try (Scanner sc = new Scanner(System.in)) {
-            System.out.print("Enter server IP address: ");
-            String ip = sc.nextLine();
-            try (Socket socket = new Socket(ip, 5000);
-                 BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-                 PrintWriter out = new PrintWriter(socket.getOutputStream(), true)) {
-                Thread receiver = new Thread(() -> {
+        try (Scanner sc = new Scanner(System.in, StandardCharsets.UTF_8)) {
+            System.out.print("Enter server IP (press Enter for 127.0.0.1): ");
+            String ip = sc.hasNextLine() ? sc.nextLine().trim() : "";
+            if (ip.isEmpty()) {
+                ip = "127.0.0.1";
+            }
+
+            Thread receiver = null;
+            try (Socket socket = new Socket(ip, PORT);
+                 BufferedReader in = new BufferedReader(
+                         new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                 PrintWriter out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8)) {
+
+                receiver = new Thread(() -> {
                     try {
                         String msg;
                         while ((msg = in.readLine()) != null) {
-                            System.out.println("\n" + msg);
+                            System.out.println(msg);
                         }
                     } catch (IOException e) {
-                        System.out.println("Connection closed.");
+                        if (!socket.isClosed()) {
+                            System.out.println("Disconnected from server.");
+                        }
                     }
-                });
+                }, "Server-Receiver");
                 receiver.start();
-                System.out.println("Type messages ('exit' to quit):");
+
                 while (sc.hasNextLine()) {
                     String msg = sc.nextLine();
                     out.println(msg);
-                    if (msg.equalsIgnoreCase("exit"))
+                    if (msg.trim().equalsIgnoreCase("exit")) {
                         break;
+                    }
+                }
+            } finally {
+                if (receiver != null) {
+                    try {
+                        receiver.join(1000);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
                 }
             }
         }
