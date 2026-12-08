@@ -340,3 +340,133 @@ R2              R2              1               Reachable
   - **OSPF &rarr; RIP (`redistribute ospf 1 metric 2`):** A hop-count seed metric (`1–15`, here `2`) is **mandatory**; without it, OSPF's higher cost exceeds `15` and RIP treats those routes as unreachable (`16`).
   - **RIP &rarr; OSPF (`redistribute rip metric 20 subnets`):** Injects RIP subnets into OSPF as External Type-2 (`O E2`) routes while keeping subnet masks intact (`subnets`).
 - **Why `Gig0/2` (`R1 ↔ R3`) is shut down in `ass10_RIP+OSPF.pkt`:** Forces traffic to cross `R1 (OSPF) → R2 (ASBR) → R3 (RIPv2)`, proving end-to-end interoperability across both routing domains.
+
+---
+
+## 6. Zero-to-Hero Learning Guide (Concepts, Glossary, Cisco CLI & C++ Logic, and Viva Prep)
+
+### 6.1 The Big Picture (Simple Analogy)
+
+Imagine two towns (`PC0` and `PC1`) separated by a network of routers (`R1`, `R2`, `R3`).
+
+- **Static Routing vs. Dynamic Routing:**
+  - **Static Routing** means an administrator hand-types every destination path (`ip route ...`). If a cable breaks, routers never learn about the backup path on their own.
+  - **Dynamic Routing** lets routers exchange routing updates automatically so they discover networks and recover from failures without human intervention.
+- **Distance-Vector (RIPv2) vs. Link-State (OSPF):**
+  - **Distance-Vector (RIPv2 — Part A & `ass10_RIP.pkt`):** Think of **"routing by rumor."** Every `30` seconds, a router hands its whole routing table to its direct neighbors saying *"I can reach network X in 1 hop."* Each router only knows *which neighbor* to hand the packet to and *how many hops* away the destination is—it never sees the full map and ignores link speeds completely!
+  - **Link-State (OSPF):** Think of **Google Maps.** Every router shares its links and road speeds (bandwidth) so all routers build the exact same map (LSDB) and run Dijkstra's algorithm to pick the fastest (lowest-cost) path.
+- **Why ASBR Redistribution Is a Bilingual Translator (`ass10_RIP+OSPF.pkt`):**
+  - `R1` only speaks **OSPF** (ranks paths by *cost* = $10^8/\text{Bandwidth}$, e.g. `20`), while `R3` only speaks **RIPv2** (ranks paths by *hop count* `1–15`). They cannot read each other's updates directly!
+  - **`R2` acts as an ASBR (bilingual translator):** It listens to OSPF on `Gig0/0` and RIPv2 on `Gig0/1`, converts OSPF routes into RIP hop counts (`metric 2`), and converts RIP routes into OSPF external costs (`metric 20 subnets`).
+
+---
+
+### 6.2 Beginner's Glossary (Every Term & Keyword Decoded)
+
+| Term / Keyword | Plain-English Meaning | How It Appears in This Lab |
+| :--- | :--- | :--- |
+| **Hop Count (`1–15`, `16 = infinity`)** | RIP's only metric: the number of routers a packet must cross. `1–15` is reachable; **`16` means infinity (unreachable)**. | Modeled in [rip_hop_calc.cpp](rip_hop_calc.cpp) with `const int INF = 16;`. |
+| **Split Horizon & Count-to-Infinity** | If `R1 ↔ R2` breaks, routers without protection could keep bouncing stale hop counts (`2 -> 3 -> 4 ... -> 16`), called **Count-to-Infinity**. **Split Horizon** prevents this by forbidding a router from advertising a route back out the same interface it learned it from. | Combined with max hop `16`, RIP stops infinite loops quickly. |
+| **Administrative Distance (AD)** | Trustworthiness score (`0–255`, **lower is preferred**) when multiple protocols know the same route. | Connected = `0`, Static = `1`, **OSPF = `110`**, **RIP = `120`**. |
+| **Route Codes (`C`, `L`, `R`, `O`, `O E2`)** | Tags in `show ip route` showing how a route was learned. | `C` = Connected, `L` = Local `/32` IP, `R` = RIPv2 (`[120/hop]`), `O` = OSPF internal, `O E2` = External route redistributed into OSPF (`[110/20]`). |
+| **ASBR** | **Autonomous System Boundary Router** — a router sitting on the border between two routing domains, running both protocols and translating routes between them. | `R2` in `ass10_RIP+OSPF.pkt` runs both `router ospf 1` and `router rip`. |
+| **Seed Metric** | The artificial starting metric you assign when injecting routes from one protocol into another because their native metrics don't match. | `redistribute ospf 1 metric 2` (gives OSPF routes `2` RIP hops) and `redistribute rip metric 20 subnets` (gives RIP routes OSPF cost `20`). |
+| **`subnets` keyword** | Tells OSPF to preserve subnet masks (like `/24` and `/30`) when importing RIP routes; without it, OSPF would only redistribute major classful networks! | `redistribute rip metric 20 subnets` on `R2`. |
+| **Router ID & Area 0** | Unique 32-bit OSPF identity (`1.1.1.1`, `2.2.2.2`) and OSPF's mandatory backbone zone (`area 0`). | Configured on `R1` and `R2` in `ass10_RIP+OSPF.pkt`. |
+| **Wildcard Mask (`0.0.0.3` vs `255.255.255.252`)** | OSPF's inverse mask (`255.255.255.255 - SubnetMask`) where `0` = must match, `255` = wildcard. RIP uses classful `network` statements (e.g., `network 10.0.0.0`) instead of wildcard masks. | `network 10.0.12.0 0.0.0.3 area 0` (OSPF) vs `network 10.0.0.0` (RIP). |
+| **LSA, LSDB, DR/BDR, SPF/Dijkstra** | OSPF terms used on the `R1 ↔ R2` OSPF side: **LSAs** advertise links into the shared **LSDB** map; Ethernet links elect a **DR/BDR** leader; **Dijkstra SPF** computes lowest-cost ($10^8/\text{Bandwidth}$) paths. | `R1` and `R2` form an OSPF adjacency on `10.0.12.0/30` (`Gig0/1 ↔ Gig0/0`). |
+| **Timers (RIP vs. OSPF)** | **RIP:** `30s` update, `180s` invalid, `240s` flush (`show ip protocols`). **OSPF:** `10s` Hello, `40s` Dead. | Visible in `show ip protocols` and Simulation mode. |
+| **Multicast (`224.0.0.9`, `224.0.0.5`, `224.0.0.6`)** | Special group IPs so routers talk only to routers running that protocol. | **`224.0.0.9`** = RIPv2 updates; `224.0.0.5` = All OSPF routers; `224.0.0.6` = OSPF DR/BDR. |
+| **Sniffer** | A passive capture tool (or Packet Tracer's Simulation Event List) that inspects live `RIP`, `OSPF`, and `ICMP` packets on the wire. | Tested in Simulation mode (`Edit Filters -> RIP, OSPF, ICMP`). |
+
+---
+
+### 6.3 Cisco IOS & `C++` Crash Course for This Lab
+
+#### A. Cisco IOS Prompt Hierarchy & Essential Commands
+- **`Router>` (User EXEC)** &rarr; type `enable` &rarr; **`Router#` (Privileged EXEC)** &rarr; type `configure terminal` &rarr; **`R1(config)#` (Global Config)** &rarr; **`R1(config-if)#` (Interface Config)** or **`R1(config-router)#` (Routing Protocol Config)**.
+- **Essential Commands Used Here:**
+  - `no shutdown` — Activates a router interface (`Gig0/2` uses `shutdown` intentionally in `ass10_RIP+OSPF.pkt` to force traffic through `R2`).
+  - `passive-interface GigabitEthernet0/0` — Used on `Router2` in the 6-router ring so RIPv2 does not spam `224.0.0.9` updates toward `Switch2` and host PCs, while still advertising `192.168.30.0/24` to neighbor routers.
+  - `no auto-summary` — Stops RIPv2 from collapsing `/30` WAN subnets (`10.0.12.0/30`, `10.0.23.0/30`) into a single `10.0.0.0/8` summary.
+  - `write memory` — Saves running config (RAM) to startup config (NVRAM).
+  - `show ip route` / `show ip route rip` — Displays installed routes, AD, and hop count/cost.
+  - `show ip protocols` — Shows active protocols (`"ospf 1"` and `"rip"` on `R2`), timers (`30/180/240`), and redistributed networks.
+  - `show ip rip database` — Shows all raw RIP routes and hop counts learned from neighbors before/after table selection.
+  - `show ip ospf neighbor` — Confirms `R1` and `R2` reached OSPF `FULL` adjacency on the OSPF side.
+
+#### B. Reading [rip_hop_calc.cpp](rip_hop_calc.cpp) Line by Line (Bellman-Ford)
+Even with zero C++ background, here is how [rip_hop_calc.cpp](rip_hop_calc.cpp) simulates RIP routing:
+
+- **Constants (`MAX_NODES = 20`, `INF = 16`):** Supports up to `20` routers (`R0`–`R19`) and sets `16` as RIP's infinity limit.
+- **Unweighted Adjacency Matrix (`int adj[MAX_NODES][MAX_NODES]`):** Stores `1` if two routers share a link (`adj[u][v] = 1; adj[v][u] = 1;`) and `0` otherwise. Unlike [ospf_cost_calc.cpp](ospf_cost_calc.cpp) (which uses Dijkstra with bandwidth costs and `999999` as infinity), RIP ignores bandwidth—every link costs `1` hop.
+- **State Arrays (`dist[MAX_NODES]`, `next_hop[MAX_NODES]`):**
+  - `dist[i]` starts at `INF` (`16`) for all nodes except `dist[src] = 0`.
+  - `next_hop[i]` records **only the first neighbor out of `src`** needed to reach `i` (`next_hop[src] = src`, others `-1`). That matches real RIP routing tables, which only store the immediate next hop!
+- **Bellman-Ford Relaxation (`for (int step = 0; step < n - 1; step++)`):**
+  Why `n - 1` rounds? In a network of `n` routers, the longest loop-free path has at most `n - 1` hops. Each round mimics routers sharing their tables with neighbors:
+  1. For every already-reachable router `u` (`dist[u] < INF`), check every neighbor `v` (`adj[u][v] == 1`).
+  2. Compute `candidate = dist[u] + 1`. If `candidate < dist[v]`:
+     - If `candidate > 15`, clamp `dist[v] = INF` (`16`) and `next_hop[v] = -1` (unreachable).
+     - Otherwise, update `dist[v] = candidate` and set `next_hop[v] = (u == src) ? v : next_hop[u];` (if `u` is `src` itself, the first hop is `v`; otherwise, follow whatever first hop gets us to `u`).
+
+---
+
+### 6.4 Step-by-Step Worked Dry Run
+
+#### A. Bellman-Ford Dry Run in [rip_hop_calc.cpp](rip_hop_calc.cpp)
+Let's trace a 3-router linear path (`n = 3`: `0 -- 1 -- 2`) from `src = 0` (`R0`=`R1`, `R1`=`R2`, `R2`=`R3`), matching `ass10_RIP+OSPF.pkt` where `R1 <-> R3` is shut down!
+- **Init:** `dist = [0, 16, 16]`, `next_hop = [0, -1, -1]`.
+- **Round 1 (`step = 0`):**
+  - `u = 0` (`dist[0] = 0 < 16`): neighbor `v = 1` has `adj[0][1] == 1`. `candidate = 0 + 1 = 1 < 16` &rarr; `dist[1] = 1`, `next_hop[1] = 1` (since `u == src`).
+  - `u = 1` (`dist[1] = 1 < 16`, updated in-place): neighbor `v = 2` has `adj[1][2] == 1`. `candidate = 1 + 1 = 2 < 16` &rarr; `dist[2] = 2`, `next_hop[2] = next_hop[1] = 1`.
+- **Round 2 (`step = 1`):** No smaller hop counts found; arrays stay `dist = [0, 1, 2]`, `next_hop = [0, 1, 1]`.
+- **Output:** `R0 -> Direct (0 hops)`, `R1 -> Next Hop R1 (1 hop)`, `R2 -> Next Hop R1 (2 hops)`.
+
+#### B. Packet Trace Across ASBR `R2` (`PC0 -> R1 -> R2 -> R3 -> PC1` in `ass10_RIP+OSPF.pkt`)
+1. **`PC0` (`192.168.1.10`) pings `PC1` (`192.168.3.10`):** Since `192.168.3.10` is outside `192.168.1.0/24`, `PC0` sends the packet to its Default Gateway `R1` (`192.168.1.1`).
+2. **At `R1` (OSPF side):** `R1` checks `show ip route` and finds `O E2 192.168.3.0/24 [110/20] via 10.0.12.2`. `R2` had previously translated `R3`'s RIP route into OSPF with AD `110` and seed metric `20`. `R1` forwards the packet out `Gig0/1` to `R2` (`10.0.12.2`).
+3. **At `R2` (ASBR):** `R2` sits directly on `10.0.12.0/30` (OSPF) and `10.0.23.0/30` (RIPv2). Its routing table has `R 192.168.3.0/24 [120/1] via 10.0.23.2`, so it switches the packet out `Gig0/1` to `R3` (`10.0.23.2`).
+4. **At `R3` (RIPv2 side) & Return Reply:** `R3` delivers the ICMP Echo Request out `Gig0/0` (`192.168.3.0/24`) to `PC1`. When `PC1` replies to `192.168.1.10`, `R3` checks its RIP table, sees **`R 192.168.1.0/24 [120/2] via 10.0.23.1`** (injected by `R2` using `redistribute ospf 1 metric 2`), and routes the reply back through `R2 -> R1 -> PC0`!
+
+---
+
+### 6.5 "What If the Examiner Asks You to Change Something?" + Viva Q&A
+
+#### Quick Modification Recipes
+1. **Change the RIP or OSPF Seed Metric on ASBR `R2`:**
+   - Change RIP hop seed from `2` to `5`: under `router rip` &rarr; `redistribute ospf 1 metric 5`. (`R3` will then show `[120/5]`.)
+   - Change OSPF external cost from `20` to `50`: under `router ospf 1` &rarr; `redistribute rip metric 50 subnets`. (`R1` will then show `[110/50]`.)
+2. **Restore the Direct `R1 ↔ R3` Link in `ass10_RIP.pkt` vs `ass10_RIP+OSPF.pkt`:**
+   - In pure RIP (`ass10_RIP.pkt`), keeping `Gig0/2` `no shutdown` lets `R1` reach `192.168.3.0/24` in `1` hop (`[120/1] via 10.0.13.2`).
+   - In `ass10_RIP+OSPF.pkt`, `Gig0/2` must stay `shutdown` unless both sides are placed in the same routing protocol—otherwise `R1` (OSPF) and `R3` (RIP) won't talk across `Gig0/2`.
+3. **Stop RIP Updates from Reaching Host PCs (`passive-interface` vs `shutdown`):**
+   ```cisco
+   router rip
+    passive-interface GigabitEthernet0/0
+   ```
+   - `passive-interface` stops `224.0.0.9` RIP broadcasts/multicasts to PCs while keeping `192.168.1.0/24` reachable; `shutdown` disables the entire port and disconnects the PCs.
+4. **Add a 4th Router (`R4`):**
+   - **In C++:** Enter `4` nodes (`R0`–`R3`), add the new link (e.g., `2 3`), and watch `dist[3]` become `3` hops from `R0`.
+   - **In Packet Tracer:** Attach `R4` to `R3` using a new `/30` subnet (e.g., `10.0.34.0/30`), enable `router rip` + `version 2` + `no auto-summary`, and add `network 10.0.0.0`.
+
+#### Viva Questions & Answers
+
+1. **Q: Why do we use `version 2` and `no auto-summary` in RIP?**
+   **A:** RIPv1 is classful (does not send subnet masks) and broadcasts to `255.255.255.255`. `version 2` sends `/30` VLSM subnet masks via multicast `224.0.0.9`, and `no auto-summary` stops RIP from merging `10.0.12.0/30` and `10.0.23.0/30` into `10.0.0.0/8`.
+2. **Q: Why is `metric 2` mandatory in `redistribute ospf 1 metric 2` on `R2`?**
+   **A:** OSPF link costs can exceed `15`, and RIP treats any metric `>= 16` as infinity (unreachable). Providing an explicit seed metric (`2`) inside `1–15` lets RIP accept and advertise OSPF routes.
+3. **Q: What does the `subnets` keyword do in `redistribute rip metric 20 subnets`?**
+   **A:** Without `subnets`, Cisco IOS OSPF only redistributes classful major networks and silently drops subnetted links like `10.0.23.0/30`.
+4. **Q: Explain `O E2 192.168.3.0/24 [110/20]` on `R1`.**
+   **A:** `O E2` means OSPF External Type-2 (imported from RIP by ASBR `R2`), `110` is OSPF's Administrative Distance, and `20` is the seed cost set during redistribution.
+5. **Q: Why is RIP's maximum hop count `15`?**
+   **A:** `16` represents infinity (unreachable). Keeping the cap small limits how long a **count-to-infinity** routing loop can persist when a link fails.
+6. **Q: What are RIP's default timers shown in `show ip protocols`?**
+   **A:** Update every **`30` seconds**, Invalid after **`180` seconds**, and Flush from the routing table after **`240` seconds**.
+7. **Q: If a router learns the same prefix from both OSPF and RIP, which one wins?**
+   **A:** OSPF wins because it has a lower **Administrative Distance** (`110` vs. RIP's `120`).
+8. **Q: In `rip_hop_calc.cpp`, why does the outer Bellman-Ford loop run `n - 1` times?**
+   **A:** Any shortest loop-free path across `n` routers can contain at most `n - 1` edges (hops), so `n - 1` relaxation rounds guarantee all reachable hop counts converge.
+9. **Q: How does `next_hop[v] = (u == src) ? v : next_hop[u];` work in `rip_hop_calc.cpp`?**
+   **A:** If `u` is the source router itself, `v` is an immediate neighbor, so the first hop is `v`. Otherwise, to reach `v` via `u`, we leave `src` through whichever immediate neighbor (`next_hop[u]`) already leads to `u`.
