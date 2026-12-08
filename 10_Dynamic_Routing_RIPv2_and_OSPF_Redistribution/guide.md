@@ -1,191 +1,193 @@
-# Experiment 10: Dynamic Routing via RIPv2 & OSPF–RIP Redistribution (Cisco Packet Tracer + C++)
+# Experiment 10: Dynamic Routing via RIPv2 & OSPF–RIP Redistribution
 
 ## Objective
-1. Build and verify **RIPv2** dynamic routing in Cisco Packet Tracer using a **3-router triangle** (`R1`, `R2`, `R3`) and a **6-router ring** (`Router0`–`Router5`).
-2. Calculate RIP shortest paths in C++ using **hop count only** ([rip_hop_calc.cpp](rip_hop_calc.cpp)).
-3. Configure an **ASBR** (Autonomous System Boundary Router) to run **OSPF and RIPv2 together** with mutual redistribution.
+1. Build and verify **RIPv2** dynamic routing in Cisco Packet Tracer ([ass10_RIP.pkt](ass10_RIP.pkt)) using a 3-router triangle (`R1`, `R2`, `R3`) and a 6-router ring (`Router0`–`Router5`).
+2. Calculate RIP shortest paths in C++ using **hop count only** ([rip_hop_calc.cpp](rip_hop_calc.cpp)) — **Teacher Condition 5**.
+3. Show how **OSPF and RIPv2** work together on the same network through an **ASBR** (Autonomous System Boundary Router) — **Teacher Condition 6**.
 
 ---
 
-## 1. Key Concepts Needed for Viva
-- **How RIP Selects Routes:** Uses the **Bellman-Ford** distance-vector algorithm and measures distance strictly by **hop count** (number of routers crossed). Bandwidth and link speed are ignored.
-- **Valid Hop Range (`1–15`) & Infinity (`16`):** Routes 1 to 15 hops away are reachable; `16` = **Unreachable (Infinity)** to stop count-to-infinity routing loops.
-- **RIPv2 vs RIPv1:** Adding `version 2` and `no auto-summary` sends subnet masks (supports `/30` WAN links) via multicast `224.0.0.9`.
-- **Coexisting OSPF + RIP (ASBR):** One border router (`R2`) runs both `router ospf 1` and `router rip` and shares routes both ways with seed metrics (`redistribute ospf 1 metric 2` and `redistribute rip metric 20 subnets`).
+## 1. Connections, Required Components & Setup
 
----
+### Packet Tracer File Included
+- [ass10_RIP.pkt](ass10_RIP.pkt) — Working 3-router RIPv2 triangle topology (`R1`, `R2`, `R3`, `PC0`, `PC1`).
 
-## 2. Topology A: 3-Router RIPv2 Triangle Setup
+### Required Components
+| Topology | Components | Qty | Purpose |
+| :--- | :--- | :---: | :--- |
+| **3-Router RIP Triangle (`ass10_RIP.pkt`)** | `2911` Routers (`R1`, `R2`, `R3`), `PC-PT` (`PC0`, `PC1`), optional `2960-24TT` Switches (`SW1`, `SW2`) | 3R, 2PC | Redundant triangle with LANs `192.168.1.0/24` & `192.168.3.0/24` |
+| **6-Router RIPv2 Ring** | `2911` Routers (`Router0`–`Router5`), `2960-24TT` Switches, `PC-PT` hosts | 6R, 6SW, 24PC | Multi-hop RIPv2 ring convergence & simulation |
+| **OSPF–RIPv2 ASBR** | `R1` (OSPF Area 0), `R2` (ASBR running OSPF + RIPv2), `R3` (RIPv2) | 3R | Mutual route redistribution across OSPF and RIPv2 |
+
+### Topology A: 3-Router Triangle Port-to-Port Wiring & IPs (`ass10_RIP.pkt`)
+*(Use **Copper Cross-Over** for direct `Router ↔ Router` and `PC ↔ Router` links, or **Copper Straight-Through** if `SW1`/`SW2` switches sit between `PC` and `Router` as in the screenshot below.)*
+
+| From Device | Port | To Device | Port | Subnet / Mask | Configured IPs |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `PC0` | `Fa0` | `R1` *(via `SW1`)* | `Gig0/0` | `192.168.1.0 /24` | `PC0 = .10`, `R1 = .1` |
+| `R1` | `Gig0/1` | `R2` | `Gig0/0` | `10.0.12.0 /30` | `R1 = .1`, `R2 = .2` |
+| `R2` | `Gig0/1` | `R3` | `Gig0/1` | `10.0.23.0 /30` | `R2 = .1`, `R3 = .2` |
+| `R1` | `Gig0/2` | `R3` | `Gig0/2` | `10.0.13.0 /30` | `R1 = .1`, `R3 = .2` |
+| `R3` *(via `SW2`)* | `Gig0/0` | `PC1` | `Fa0` | `192.168.3.0 /24` | `R3 = .1`, `PC1 = .10` |
+
+**PC Static IP Setup (`Desktop -> IP Configuration`):**
+- **`PC0`:** IP `192.168.1.10` | Mask `255.255.255.0` | Default Gateway `192.168.1.1`
+- **`PC1`:** IP `192.168.3.10` | Mask `255.255.255.0` | Default Gateway `192.168.3.1`
 
 ![Cisco Packet Tracer 3-Router RIP Topology](rip_triangle_topology.png)
 
-### Components & Exact Port-to-Port Wiring
-| From Device | Source Port | Cable Type | To Device | Destination Port | Subnet / IP Plan |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `PC1` | `FastEthernet0` | **Copper Straight-Through** | `SW1` (`2960-24TT`) | `FastEthernet0/1` | `192.168.1.10 /24`, GW `192.168.1.1` |
-| `SW1` | `FastEthernet0/24` | **Copper Straight-Through** | `R1` (`2911`) | `GigabitEthernet0/0` | `R1 Gig0/0`: `192.168.1.1 /24` |
-| `R1` | `GigabitEthernet0/1` | **Copper Cross-Over** | `R2` (`2911`) | `GigabitEthernet0/0` | `10.0.12.0 /30` (`R1=.1`, `R2=.2`) |
-| `R2` | `GigabitEthernet0/1` | **Copper Cross-Over** | `R3` (`2911`) | `GigabitEthernet0/1` | `10.0.23.0 /30` (`R2=.1`, `R3=.2`) |
-| `R1` | `GigabitEthernet0/2` | **Copper Cross-Over** | `R3` (`2911`) | `GigabitEthernet0/2` | `10.0.13.0 /30` (`R1=.1`, `R3=.2`) |
-| `R3` | `GigabitEthernet0/0` | **Copper Straight-Through** | `SW2` (`2960-24TT`) | `FastEthernet0/24` | `R3 Gig0/0`: `192.168.3.1 /24` |
-| `SW2` | `FastEthernet0/1` | **Copper Straight-Through** | `PC2` | `FastEthernet0` | `192.168.3.10 /24`, GW `192.168.3.1` |
-
-### Step-by-Step Build (Triangle)
-1. **Configure PCs (`Desktop -> IP Configuration -> Static`):**
-   - `PC1`: IP `192.168.1.10`, Mask `255.255.255.0`, Gateway `192.168.1.1`
-   - `PC2`: IP `192.168.3.10`, Mask `255.255.255.0`, Gateway `192.168.3.1`
-2. **Enable RIPv2 on `R1`, `R2`, `R3` (`CLI` tab, answer `no` to initial dialog):**
-   - **`R1 -> CLI`:**
-     ```cisco
-     enable
-     configure terminal
-     hostname R1
-     interface Gig0/0
-      ip address 192.168.1.1 255.255.255.0
-      no shutdown
-      exit
-     interface Gig0/1
-      ip address 10.0.12.1 255.255.255.252
-      no shutdown
-      exit
-     interface Gig0/2
-      ip address 10.0.13.1 255.255.255.252
-      no shutdown
-      exit
-     router rip
-      version 2
-      no auto-summary
-      passive-interface Gig0/0
-      network 192.168.1.0
-      network 10.0.0.0
-      exit
-     end
-     write memory
-     ```
-   - **`R2 -> CLI`:**
-     ```cisco
-     enable
-     configure terminal
-     hostname R2
-     interface Gig0/0
-      ip address 10.0.12.2 255.255.255.252
-      no shutdown
-      exit
-     interface Gig0/1
-      ip address 10.0.23.1 255.255.255.252
-      no shutdown
-      exit
-     router rip
-      version 2
-      no auto-summary
-      network 10.0.0.0
-      exit
-     end
-     write memory
-     ```
-   - **`R3 -> CLI`:**
-     ```cisco
-     enable
-     configure terminal
-     hostname R3
-     interface Gig0/0
-      ip address 192.168.3.1 255.255.255.0
-      no shutdown
-      exit
-     interface Gig0/1
-      ip address 10.0.23.2 255.255.255.252
-      no shutdown
-      exit
-     interface Gig0/2
-      ip address 10.0.13.2 255.255.255.252
-      no shutdown
-      exit
-     router rip
-      version 2
-      no auto-summary
-      passive-interface Gig0/0
-      network 192.168.3.0
-      network 10.0.0.0
-      exit
-     end
-     write memory
-     ```
-
----
-
-## 3. Topology B: 6-Router RIPv2 Ring (Matches CLI & Simulation Screenshots)
+### Topology B: 6-Router RIPv2 Ring Wiring
+- **Ring WAN Links (`Cross-Over`, `/30` subnets):** `Router0 ↔ Router1` (`10.0.12.0/30`), `Router1 ↔ Router2` (`10.0.23.0/30`), `Router2 ↔ Router3` (`10.0.34.0/30`), `Router3 ↔ Router4` (`10.0.45.0/30`), `Router4 ↔ Router5` (`10.0.56.0/30`), `Router5 ↔ Router0` (`10.0.16.0/30`).
+- **LANs (`Straight-Through`):** Each `RouterK Gig0/0` (`192.168.(K+1)0.1/24`) connects to `SwitchK Fa0/24` with 4 PCs (`Fa0/1–Fa0/4`).
 
 ![Cisco Packet Tracer 6-Router RIPv2 Ring Topology](rip_topology.png)
 
-### How the 6-Router Ring (`Router0`–`Router5`) Is Wired
-- **Ring WAN Links (`Cross-Over`, `/30` subnets):** Connect `Router0 Gig0/1 &harr; Router1 Gig0/1` (`10.0.12.0/30` or sequential link), `Router1 &harr; Router2` (`10.0.23.0/30`), `Router2 &harr; Router3` (`10.0.34.0/30`), `Router3 &harr; Router4` (`10.0.45.0/30`), `Router4 &harr; Router5` (`10.0.56.0/30`), and `Router5 &harr; Router0` (`10.0.16.0/30`).
-- **LANs (`Straight-Through`):** Each `RouterK Gig0/0` (`192.168.(K+1)0.1/24`) connects to `SwitchK Fa0/24`, with 4 PCs (`Fa0/1–Fa0/4`).
-- **`Router2 -> CLI` Configuration (Matches Screenshots Below):**
-  ```cisco
-  enable
-  configure terminal
-  hostname Router2
-  interface GigabitEthernet0/0
-   ip address 192.168.30.1 255.255.255.0
-   no shutdown
-   exit
-  interface GigabitEthernet0/1
-   ip address 10.0.23.2 255.255.255.252
-   no shutdown
-   exit
-  interface GigabitEthernet0/2
-   ip address 10.0.34.1 255.255.255.252
-   no shutdown
-   exit
-  router rip
-   version 2
-   no auto-summary
-   passive-interface GigabitEthernet0/0
-   network 10.0.0.0
-   network 192.168.30.0
-   exit
-  end
-  write memory
-  ```
-- **Why `passive-interface GigabitEthernet0/0`?** Stops sending periodic 30-second RIP multicast broadcasts toward end-user PCs while still advertising `192.168.30.0/24` out to neighboring routers.
+---
+
+## 2. Copy-Paste Cisco IOS CLI Configurations
+
+Full standalone router scripts are also saved in [rip_configuration.txt](rip_configuration.txt) and [ospf_rip_redistribution.txt](ospf_rip_redistribution.txt).
+
+### Part A: 3-Router Triangle (`ass10_RIP.pkt` — `R1`, `R2`, `R3`)
+
+**`R1 -> CLI`:**
+```cisco
+enable
+configure terminal
+hostname R1
+no ip domain-lookup
+interface GigabitEthernet0/0
+ ip address 192.168.1.1 255.255.255.0
+ no shutdown
+ exit
+interface GigabitEthernet0/1
+ ip address 10.0.12.1 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/2
+ ip address 10.0.13.1 255.255.255.252
+ no shutdown
+ exit
+router rip
+ version 2
+ no auto-summary
+ network 192.168.1.0
+ network 10.0.0.0
+ exit
+end
+write memory
+```
+
+**`R2 -> CLI`:**
+```cisco
+enable
+configure terminal
+hostname R2
+no ip domain-lookup
+interface GigabitEthernet0/0
+ ip address 10.0.12.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/1
+ ip address 10.0.23.1 255.255.255.252
+ no shutdown
+ exit
+router rip
+ version 2
+ no auto-summary
+ network 10.0.0.0
+ exit
+end
+write memory
+```
+
+**`R3 -> CLI`:**
+```cisco
+enable
+configure terminal
+hostname R3
+no ip domain-lookup
+interface GigabitEthernet0/0
+ ip address 192.168.3.1 255.255.255.0
+ no shutdown
+ exit
+interface GigabitEthernet0/1
+ ip address 10.0.23.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/2
+ ip address 10.0.13.2 255.255.255.252
+ no shutdown
+ exit
+router rip
+ version 2
+ no auto-summary
+ network 192.168.3.0
+ network 10.0.0.0
+ exit
+end
+write memory
+```
+
+### Part B: `Router2` Configuration (6-Router Ring Screenshot)
+```cisco
+enable
+configure terminal
+hostname Router2
+interface GigabitEthernet0/0
+ ip address 192.168.30.1 255.255.255.0
+ no shutdown
+ exit
+interface GigabitEthernet0/1
+ ip address 10.0.23.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/2
+ ip address 10.0.34.1 255.255.255.252
+ no shutdown
+ exit
+router rip
+ version 2
+ no auto-summary
+ passive-interface GigabitEthernet0/0
+ network 10.0.0.0
+ network 192.168.30.0
+ exit
+end
+write memory
+```
+
+### Part C: ASBR (`R2`) Mutual OSPF–RIPv2 Redistribution
+*(Wiring: `PC1 -> R1 Fa0/0` `192.168.10.0/24`, `R1 Se0/0/0 ↔ R2 Se0/0/0` `10.1.1.0/30` in OSPF Area `0`, `R2 Se0/0/1 ↔ R3 Se0/0/1` `10.2.2.0/30` in RIPv2, `R3 Fa0/0 -> PC2` `192.168.20.0/24`.)*
+```cisco
+router ospf 1
+ router-id 2.2.2.2
+ network 10.1.1.0 0.0.0.3 area 0
+ redistribute rip metric 20 subnets
+ exit
+router rip
+ version 2
+ no auto-summary
+ network 10.0.0.0
+ redistribute ospf 1 metric 2
+ exit
+```
 
 ---
 
-## 4. Topology C: OSPF–RIPv2 Mutual Redistribution (ASBR `R2`)
+## 3. Verification in CLI & Simulation Mode
 
-Full 3-router copy-paste configs (`R1` Pure OSPF &harr; `R2` ASBR &harr; `R3` Pure RIPv2) are in [ospf_rip_redistribution.txt](ospf_rip_redistribution.txt) (and standalone RIP configs in [rip_configuration.txt](rip_configuration.txt)).
-
-- **Wiring:** `PC1 &rarr; R1 Fa0/0` (`192.168.10.0/24`), `R1 Se0/0/0 &harr; R2 Se0/0/0` (`10.1.1.0/30` in OSPF Area `0`), `R2 Se0/0/1 &harr; R3 Se0/0/1` (`10.2.2.0/30` in RIPv2), `R3 Fa0/0 &rarr; PC2` (`192.168.20.0/24`).
-- **Key `R2` ASBR CLI Block:**
-  ```cisco
-  router ospf 1
-   router-id 2.2.2.2
-   network 10.1.1.0 0.0.0.3 area 0
-   redistribute rip metric 20 subnets    ! injects RIP routes as 'O E2' with subnet masks
-   exit
-  router rip
-   version 2
-   no auto-summary
-   network 10.0.0.0
-   redistribute ospf 1 metric 2          ! MUST pass seed metric <= 15 (here 2 hops)
-   exit
-  ```
-
----
-
-## 5. Verification in CLI & Simulation Mode
-
-1. **CLI Verification (Run at `Router2#`):**
+1. **Router CLI (`R1#` or `Router2#`):**
    ```cisco
-   show ip route           ! Look for 'R <net> [120/hops] via <next-hop>'
-   show ip protocols       ! Shows RIP version 2, 30s/180s timers, passive interfaces
-   show ip rip database    ! Shows equal-cost 3-hop paths across both sides of the ring
+   show ip route rip        ! Look for 'R <net> [120/hops] via <next-hop>'
+   show ip protocols        ! Confirms RIPv2, 30s/180s/240s timers, advertised networks
+   show ip rip database     ! Shows all learned RIP paths and hop counts
    ```
 2. **Host Ping Test (`PC0 -> Desktop -> Command Prompt`):**
    ```text
-   ping 192.168.3.10       ! For Triangle (or cross-ring PC IP e.g. 192.168.60.10)
+   ping 192.168.3.10
    ```
-3. **Simulation Mode Test:** Switch bottom-right tab from **Realtime** to **Simulation** &rarr; click **Edit Filters &rarr; IPv4** &rarr; check only **`ICMP`** and **`RIP`** &rarr; add a **Simple PDU (`P`)** or inspect scheduled RIP packets forwarding hop-by-hop across routers.
+3. **Simulation Mode:** Switch bottom-right tab to **Simulation** &rarr; **Edit Filters &rarr; IPv4** &rarr; check **`RIP`** and **`ICMP`** &rarr; send a `ping` or **Simple PDU (`P`)** to watch hop-by-hop routing.
 
 ![Router2 RIP Routing Table and Protocol Verification](rip_cli.png)
 
@@ -195,11 +197,63 @@ Full 3-router copy-paste configs (`R1` Pure OSPF &harr; `R2` ASBR &harr; `R3` Pu
 
 ---
 
-## 6. C++ RIP Hop-Count Calculator ([rip_hop_calc.cpp](rip_hop_calc.cpp))
+## 4. C++ RIP Hop-Count Calculator ([rip_hop_calc.cpp](rip_hop_calc.cpp))
 
-Models `n` routers (max `20`), unweighted adjacency `adj[u][v] = 1`, `INF = 16`, and prints every destination's `Next Hop` and hop count (`0..15` or `16 = Unreachable`).
+Models up to `20` routers using unweighted adjacency (`adj[u][v] = 1`) and `INF = 16`, printing each destination's `Next Hop` and hop metric (`0..15` reachable, `16 = Unreachable`).
 
 ```powershell
 g++ -std=c++11 -Wall -Wextra -Werror rip_hop_calc.cpp -o rip_hop_calc.exe
 .\rip_hop_calc.exe
 ```
+
+```text
+Enter number of router nodes (1-20): 3
+Enter number of adjacency connections (links): 3
+Enter connection 1 (u v): 0 1
+Enter connection 2 (u v): 1 2
+Enter connection 3 (u v): 0 2
+
+Enter Source Router (0 to 2): 0
+
+------------------------------------------------------------
+RIP ROUTING TABLE (Source Router: R0)
+Metric: HOP COUNT ONLY (Max: 15 hops, 16 = Infinity/Unreachable)
+------------------------------------------------------------
+Destination     Next Hop        Metric (Hops)   Status
+------------------------------------------------------------
+R0              Direct          0               Connected
+R1              R1              1               Reachable
+R2              R2              1               Reachable
+------------------------------------------------------------
+```
+
+---
+
+## 5. Explanation of Each Part (Exam & Viva Reference)
+
+### A. What Each RIPv2 CLI Command Does
+- `router rip` &rarr; Starts the RIP distance-vector routing process (Bellman-Ford algorithm).
+- `version 2` &rarr; Enables **RIPv2**, which sends subnet masks (supporting VLSM/`/30` links) and uses multicast `224.0.0.9` instead of RIPv1 broadcasts (`255.255.255.255`).
+- `no auto-summary` &rarr; Stops RIP from collapsing `10.0.12.0/30` and `10.0.13.0/30` into a single `10.0.0.0/8` summary, preventing routing blackholes across split subnets.
+- `network 10.0.0.0` &rarr; Tells RIP to activate on every interface whose IP begins with `10.x.x.x` (`Gig0/1` and `Gig0/2`) and advertise those subnets.
+- `passive-interface GigabitEthernet0/0` &rarr; Stops sending periodic 30-second RIP updates out toward PCs while still advertising the LAN subnet to neighbor routers.
+- `no ip domain-lookup` &rarr; Prevents the router CLI from freezing on DNS lookups if a typo is entered.
+- `write memory` &rarr; Saves the active configuration from RAM to NVRAM.
+
+### B. How to Read `show ip route rip` & `show ip protocols`
+- **`R 192.168.3.0/24 [120/1] via 10.0.13.2, GigabitEthernet0/2`:**
+  - `R` = Learned via RIP.
+  - `120` = **Administrative Distance (AD)** of RIP (compared to `110` for OSPF, `1` for Static, `0` for Connected).
+  - `1` = **Metric (Hop Count)** — `1` router hop via `R3` (`10.0.13.2`), beating the `2`-hop route through `R2`.
+- **Equal-Cost Load Balancing (`10.0.23.0/30`):** Both `via 10.0.12.2` (`R2`) and `via 10.0.13.2` (`R3`) reach `10.0.23.0/30` in `1` hop, so RIP installs both entries (`[120/1]`).
+- **RIP Timers (`show ip protocols`):** Sends full updates every **`30` seconds**, marks a silent route invalid after **`180` seconds**, and flushes (deletes) it after **`240` seconds**.
+
+### C. Teacher Condition 5: Why RIP Uses Hop Count Only (`1–15`, `16 = Infinity`)
+- RIP measures path quality strictly by **number of routers crossed (hop count)** and ignores link bandwidth or delay.
+- Only paths of **`1` to `15` hops** are reachable; **`16`** represents **infinity (unreachable)** to stop count-to-infinity routing loops.
+- [rip_hop_calc.cpp](rip_hop_calc.cpp) implements this using **Bellman-Ford** (`n - 1` relaxation passes) and stores `next_hop[v]` (the immediate neighbor door out of `src`).
+
+### D. Teacher Condition 6: Can OSPF and RIP Work Together on One Network?
+- **Yes.** When part of a network runs OSPF and another part runs RIP, an **ASBR (`R2`)** runs both protocols simultaneously and performs **mutual route redistribution**:
+  - **OSPF &rarr; RIP (`redistribute ospf 1 metric 2`):** An explicit hop-count seed metric (`1–15`, here `2`) is **required**; otherwise OSPF's higher cost metric exceeds `15` and RIP treats those routes as unreachable (`16`).
+  - **RIP &rarr; OSPF (`redistribute rip metric 20 subnets`):** Injects RIP subnets into OSPF as External Type-2 (`O E2`) routes while preserving subnet masks (`subnets`).
